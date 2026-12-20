@@ -1,0 +1,105 @@
+name: ios
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.konan
+          key: ios-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+
+      - name: Versions
+        run: |
+          echo "cache-hit=${{ steps.cache.outputs.cache-hit }}"
+          sw_vers
+          xcodebuild -version
+
+      - name: Link simulator framework
+        run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
+
+      # Saved here so that a later failure still leaves a warm cache for the next run.
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.konan
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Generate Xcode project
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          cd iosApp && xcodegen generate
+
+      - name: Build for simulator
+        id: sim_build
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+
+      - name: Run in simulator
+        run: |
+          app=build/sim/Build/Products/Debug-iphonesimulator/iosApp.app
+          codesign --force --sign - "$app"
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,v in sorted(d.items(), reverse=True) if "iOS" in r for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch --terminate-running-process --console-pty "$udid" dev.spike.pager > "$RUNNER_TEMP/console.txt" 2>&1 &
+          for i in $(seq 1 45); do
+            grep -q SPIKE_READY "$RUNNER_TEMP/console.txt" && break
+            sleep 2
+          done
+          sleep 5
+          xcrun simctl io "$udid" screenshot simulator.png
+          # Fails if the app died after composing.
+          xcrun simctl terminate "$udid" dev.spike.pager
+          grep -q SPIKE_READY "$RUNNER_TEMP/console.txt" || { cat "$RUNNER_TEMP/console.txt"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-screenshot
+          path: simulator.png
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Build unsigned device ipa
+        id: ipa
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build
+          app=build/device/Build/Products/Debug-iphoneos/iosApp.app
+          mkdir -p ipa/Payload
+          cp -R "$app" ipa/Payload/
+          cd ipa && zip -qry pager.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.ipa.outcome == 'success' }}
+        with:
+          name: unsigned-ipa
+          path: ipa/pager.ipa
+          retention-days: 1
