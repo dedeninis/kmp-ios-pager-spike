@@ -2,13 +2,19 @@ name: ios
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        # macos-26: simulator run, screenshot and ipa. macos-26-intel: ipa only (no arm64 simulator there).
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -25,16 +31,22 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             ~/.konan
-          key: ios-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          key: ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
 
       - name: Versions
         run: |
           echo "cache-hit=${{ steps.cache.outputs.cache-hit }}"
+          uname -m
           sw_vers
           xcodebuild -version
 
       - name: Link simulator framework
+        if: runner.arch == 'ARM64'
         run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
+
+      - name: Link device framework
+        if: runner.arch == 'X64'
+        run: ./gradlew :shared:linkDebugFrameworkIosArm64
 
       # Saved here so that a later failure still leaves a warm cache for the next run.
       - uses: actions/cache/save@v6
@@ -46,19 +58,30 @@ jobs:
             ~/.konan
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+      # Homebrew has no Intel bottle for xcodegen, so Intel uses the universal release binary.
       - name: Generate Xcode project
+        id: xcodeproj
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          if [ "$RUNNER_ARCH" = X64 ]; then
+            zip="$RUNNER_TEMP/xcodegen.zip"
+            curl -fsSL --retry 3 -o "$zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $zip" | shasum -a 256 -c -
+            unzip -q "$zip" -d "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          fi
+          xcodegen --version || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           cd iosApp && xcodegen generate
 
       - name: Build for simulator
         id: sim_build
+        if: runner.arch == 'ARM64'
         run: |
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
 
       - name: Run in simulator
+        if: runner.arch == 'ARM64'
         run: |
           app=build/sim/Build/Products/Debug-iphonesimulator/iosApp.app
           codesign --force --sign - "$app"
@@ -78,7 +101,7 @@ jobs:
           grep -q SPIKE_READY "$RUNNER_TEMP/console.txt" || { cat "$RUNNER_TEMP/console.txt"; exit 1; }
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && runner.arch == 'ARM64' }}
         with:
           name: simulator-screenshot
           path: simulator.png
@@ -87,7 +110,7 @@ jobs:
 
       - name: Build unsigned device ipa
         id: ipa
-        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.xcodeproj.outcome == 'success' && (runner.arch == 'X64' || steps.sim_build.outcome == 'success') }}
         run: |
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
             -sdk iphoneos -destination 'generic/platform=iOS' \
