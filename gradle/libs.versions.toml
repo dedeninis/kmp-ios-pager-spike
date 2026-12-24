@@ -2,6 +2,7 @@
 kotlin = "2.4.21"
 composeMultiplatform = "1.12.2"
 composeMultiplatformMaterial3 = "1.9.0"
+composeMaterialIcons = "1.7.3"
 navigationevent = "1.1.0"
 
 [libraries]
@@ -9,6 +10,7 @@ cmp-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime", versi
 cmp-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "composeMultiplatform" }
 cmp-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "composeMultiplatform" }
 cmp-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMultiplatformMaterial3" }
+cmp-material-icons-extended = { group = "org.jetbrains.compose.material", name = "material-icons-extended", version.ref = "composeMaterialIcons" }
 navigationevent-compose = { group = "org.jetbrains.androidx.navigationevent", name = "navigationevent-compose", version.ref = "navigationevent" }
 
 [plugins]

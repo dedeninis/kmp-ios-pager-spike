@@ -18,6 +18,7 @@ kotlin {
       implementation(libs.cmp.foundation)
       implementation(libs.cmp.ui)
       implementation(libs.cmp.material3)
+      implementation(libs.cmp.material.icons.extended)
       implementation(libs.navigationevent.compose)
     }
   }

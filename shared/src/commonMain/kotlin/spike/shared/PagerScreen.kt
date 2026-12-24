@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +57,6 @@ private fun Pages() {
     backCount++
     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
   }
-
-  // CI looks for this line to know the screen was composed.
-  LaunchedEffect(Unit) { println("SPIKE_READY") }
 
   Column(
     Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
